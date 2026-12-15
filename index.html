@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<link rel="preconnect" href="https://script.google.com" crossorigin>
+<link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
 <title>생율작업</title>
 <style>
 :root{
@@ -93,6 +95,7 @@ input.err{border-color:var(--bad);outline:2px solid var(--bad)}
 .axis{display:flex;font-size:12px;color:var(--sub)}
 .axis span{flex:1 1 0;text-align:center;min-width:0;overflow:visible;white-space:nowrap}
 .tip{min-height:28px;margin:0 0 8px;font-size:15px}
+.sync{position:fixed;right:12px;bottom:84px;background:#fff;color:var(--sub);border:1px solid var(--line);border-radius:99px;padding:4px 12px;font-size:13px;z-index:8;pointer-events:none}
 .busy{opacity:.5;pointer-events:none}
 @media(max-width:520px){header button,header select{padding:0 8px;font-size:14px}header .wrap{gap:8px 6px}nav button{flex:1;padding:0 6px}.tile b{font-size:23px}.tiles{grid-template-columns:1fr 1fr}}
 </style>
@@ -103,7 +106,7 @@ input.err{border-color:var(--bad);outline:2px solid var(--bad)}
 (function () {
 'use strict';
 var app = document.getElementById('app');
-var S = { token: null, user: null, lang: 'ko', tab: 'now', ym: null, data: null, date: null, names: [], pin: null, set: null };
+var S = { token: null, user: null, lang: 'ko', tab: 'now', ym: null, data: null, date: null, names: [], pin: null, set: null, setP: null, seq: 0 };
 
 /* ── 저장소 (막힌 브라우저에서도 화면은 떠야 한다) ── */
 function mem(k, v) {
@@ -121,6 +124,7 @@ var T = {
     today: '오늘 깐 양', kg: '이달 깐 양', whole: '온밤', small: '쪽밤', worked: '일한 날', day: '일', avg: '하루 평균', rate: 'kg당 단가',
     chart: '날짜별 깐 양', list: '날짜별 기록', date: '날짜', sum: '합계', amt: '금액', none: '이 달 기록이 없습니다.', month: '{y}년 {m}월',
     dow: ['일', '월', '화', '수', '목', '금', '토'], noacc: '아직 만들어진 비밀번호가 없습니다. 관리자에게 물어보세요.',
+    sync: '최신 값 확인 중…', old: '최신 값을 불러오지 못해 지난번 값을 보여줍니다.',
     hours: '시간제 근무', hm: '{h}시간 {m}분', rest: '쉬는 시간 {m}분', plus: '시간제 {t} 포함. ',
     BAD_PIN: '비밀번호가 맞지 않습니다.', LOCKED: '여러 번 틀려서 10분 동안 잠겼습니다.', LOGIN: '다시 로그인해 주세요.', NET: '인터넷 연결을 확인하고 다시 해보세요.' },
   vi: { title: 'Bóc hạt dẻ (생율작업)', name: 'Tên', pin: 'Mật khẩu', pick: 'Chọn tên', login: 'Đăng nhập', out: 'Thoát', load: 'Đang tải…',
@@ -128,6 +132,7 @@ var T = {
     today: 'Hôm nay', kg: 'Tổng kg tháng này', whole: 'Hạt nguyên (온밤)', small: 'Hạt vỡ (쪽밤)', worked: 'Số ngày làm', day: 'ngày', avg: 'Trung bình/ngày', rate: 'Đơn giá/kg',
     chart: 'Số kg mỗi ngày', list: 'Chi tiết từng ngày', date: 'Ngày', sum: 'Tổng', amt: 'Tiền', none: 'Tháng này chưa có dữ liệu.', month: 'Tháng {m}/{y}',
     dow: ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'], noacc: 'Chưa có mật khẩu. Hãy hỏi quản lý.',
+    sync: 'Đang cập nhật…', old: 'Chưa tải được dữ liệu mới, đang hiện dữ liệu cũ.',
     hours: 'Làm theo giờ', hm: '{h} giờ {m} phút', rest: 'nghỉ {m} phút', plus: 'Gồm làm theo giờ {t}. ',
     BAD_PIN: 'Sai mật khẩu.', LOCKED: 'Nhập sai nhiều lần, bị khóa 10 phút.', LOGIN: 'Hãy đăng nhập lại.', NET: 'Kiểm tra mạng rồi thử lại.' }
 };
@@ -186,7 +191,7 @@ function call(fn, args) {
     if (r && r.ok) return r.data;
     var e = new Error(r ? r.msg : t('NET'));
     e.code = r ? r.code : 'NET';
-    if (e.code === 'LOGIN') { S.token = S.user = null; mem('token', null); start(); }
+    if (e.code === 'LOGIN') { S.token = S.user = null; S.seq++; dropSet(); mem('token', null); mem('snap', null); start(); }
     throw e;
   });
 }
@@ -199,7 +204,18 @@ function act(btn, job) {
 
 /* ── 시작·로그인 ── */
 function start() {
-  call('names').then(function (n) { S.names = n; login(); }, function (e) {
+  var old = null;
+  try { old = JSON.parse(mem('names')); } catch (e) {}
+  if (old && old.length) { S.names = old; login(); } // 지난번 이름 목록으로 먼저 보여주고 뒤에서 확인한다
+  call('names').then(function (n) {
+    mem('names', JSON.stringify(n));
+    if (S.user || (old && JSON.stringify(old) === JSON.stringify(n))) return;
+    var name = document.getElementById('ln'), pin = document.getElementById('lp'), a = name && name.value, b = pin && pin.value;
+    S.names = n;
+    login();
+    if (a && n.indexOf(a) >= 0) { document.getElementById('ln').value = a; document.getElementById('lp').value = b; }
+  }, function (e) {
+    if (old && old.length) return;
     app.replaceChildren(h('p', { class: 'empty' }, T[S.lang][e.code] || e.message));
   });
 }
@@ -223,32 +239,78 @@ function login() {
         if (!name.value || !pin.value) return;
         msg.textContent = '';
         btn.disabled = true;
-        call('login', { name: name.value, pin: pin.value }).then(function (r) {
+        call('login', { name: name.value, pin: pin.value, home: true }).then(function (r) {
           S.token = r.token; S.user = r.user;
           mem('token', r.token); mem('user', JSON.stringify(r.user)); mem('name', r.user.name);
-          enter();
+          enter(r.home);
         }).catch(function (e) { btn.disabled = false; pin.value = ''; msg.textContent = T[S.lang][e.code] || e.message; pin.focus(); });
       } },
         h('div', {}, h('label', { class: 'lab', for: 'ln' }, t('name')), name),
         h('div', {}, h('label', { class: 'lab', for: 'lp' }, t('pin')), pin),
         msg, btn) : h('p', {}, t('noacc')))));
 }
-function logout() { S.token = S.user = S.data = S.pin = S.set = null; mem('token', null); mem('user', null); start(); }
-function enter() {
+function logout() { S.token = S.user = S.data = S.pin = null; dropSet(); S.seq++; mem('token', null); mem('user', null); mem('snap', null); start(); }
+function enter(home) {
   S.ym = null; S.date = null; S.data = null; S.pin = null;
   S.tab = S.user.role === 'staff' ? 'in' : 'now';
   if (S.user.role !== 'worker') S.lang = 'ko';
+  if (home) return show(home);
+  var old = snap();
+  if (old) { show(old); return refresh(); }
   app.replaceChildren(h('p', { class: 'empty' }, t('load')));
   load().catch(function (e) { if (e.code !== 'LOGIN') { say(e); app.replaceChildren(h('p', { class: 'empty' }, T[S.lang][e.code] || e.message), h('p', { class: 'empty' }, h('button', { class: 'btn', onclick: logout }, t('out')))); } });
 }
 function load(ym) {
   app.classList.add('busy');
-  return call(S.user.role === 'worker' ? 'my' : 'board', { ym: ym || S.ym }).then(function (d) {
-    S.data = d; S.ym = d.ym;
-    if (d.user) S.user = d.user;
-    if (!S.date) S.date = d.today;
+  return call(S.user.role === 'worker' ? 'my' : 'board', { ym: ym || S.ym }).then(show).finally(function () { app.classList.remove('busy'); });
+}
+function show(d) {
+  S.seq++;
+  keep(d);
+  draw();
+  if (S.user.role === 'admin' && !S.set) getSet().catch(function () {}); // 설정을 누르기 전에 미리 받아둔다
+}
+function keep(d) {
+  S.data = d; S.ym = d.ym;
+  if (d.user) S.user = d.user;
+  if (!S.date) S.date = d.today;
+  if (d.ym === d.today.slice(0, 7)) mem('snap', JSON.stringify({ n: S.user.name, r: S.user.role, d: d }));
+}
+/** 자료가 오늘(한국 날짜) 것인지. 어제 자료로 입력 화면을 열면 어제 칸에 적게 된다 */
+function isToday(d) { return d.today === new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); }
+/** 이 기기에 남아 있는 마지막 화면. 같은 사람, 같은 날일 때만 쓴다 */
+function snap() {
+  try {
+    var x = JSON.parse(mem('snap'));
+    return x && x.n === S.user.name && x.r === S.user.role && isToday(x.d) ? x.d : null;
+  } catch (e) { return null; }
+}
+/** 보이는 화면은 그대로 두고 뒤에서 최신 값을 받아 바꾼다. 적고 있는 칸은 건드리지 않는다 */
+function refresh() {
+  var mine = ++S.seq, chip = h('div', { class: 'sync', role: 'status' }, t('sync'));
+  document.querySelectorAll('.sync').forEach(function (x) { x.remove(); });
+  document.body.appendChild(chip);
+  call(S.user.role === 'worker' ? 'my' : 'board', { ym: S.ym }).then(function (d) {
+    if (mine !== S.seq || !S.user) return;
+    var same = JSON.stringify(d) === JSON.stringify(S.data), at = document.activeElement, hn = document.getElementById('hn');
+    var typing = at && /^(INPUT|SELECT)$/.test(at.tagName) && app.contains(at);
+    keep(d);
+    if (same || typing || changed().length || S.tab === 'set' || (hn && hn.value)) return;
+    if (rolled) S.date = d.today;
     draw();
-  }).finally(function () { app.classList.remove('busy'); });
+  }).catch(function (e) { if (mine === S.seq && e.code !== 'LOGIN') toast(t('old'), true); }).then(function () { chip.remove(); });
+}
+/** 저장 같은 일을 한 뒤: 서버가 새 화면 자료를 같이 주면 그것을 쓰고, 없으면 다시 부른다 */
+function after(r) {
+  if (!r.board) return load(S.ym);
+  show(r.board);
+  return Promise.resolve();
+}
+function dropSet() { S.set = S.setP = null; }
+function getSet() {
+  if (S.setP) return S.setP;
+  var p = S.setP = call('settings').then(function (r) { if (S.setP === p) { S.set = r; S.setP = null; } return r; }, function (e) { if (S.setP === p) S.setP = null; throw e; });
+  return p;
 }
 function head() {
   return h('header', {}, h('div', { class: 'wrap' },
@@ -270,7 +332,10 @@ function draw() {
       if (S.tab === x[0] || dirtyStop()) return;
       S.tab = x[0]; S.pin = null;
       // 입력은 늘 오늘 날짜에서, 현황은 보고 있던 달에서 시작
-      if (x[0] === 'in') { S.date = S.data.today; load(S.date.slice(0, 7)).catch(say); } else draw();
+      if (x[0] === 'in') { 
+        if (isToday(S.data) && S.ym === S.data.today.slice(0, 7)) { S.date = S.data.today; draw(); refresh(); }
+        else { S.date = S.ym = null; load().catch(function (e) { S.ym = S.data && S.data.ym; S.date = S.data && S.data.today; say(e); }); } // 날짜가 바뀌었을 수 있으니 이번 달은 서버가 정한다
+      } else draw();
     } }, x[1]);
   }))), main);
   E = null;
@@ -409,8 +474,8 @@ function drawHours(main) {
       ev.preventDefault();
       if (btn.disabled) return;
       act(btn, function () {
-        return call('addHours', { date: val('date'), name: name.value, kind: val('kind'), start: val('start').slice(0, 5), end: val('end').slice(0, 5), rest: num('rest') || 0, wage: num('wage') })
-          .then(function () { return load(S.ym); }).then(function () { toast('근무를 추가했습니다.'); });
+        return call('addHours', { date: val('date'), name: name.value, kind: val('kind'), start: val('start').slice(0, 5), end: val('end').slice(0, 5), rest: num('rest') || 0, wage: num('wage'), back: S.ym })
+          .then(after).then(function () { toast('근무를 추가했습니다.'); });
       });
     }, oninput: calc }, h('div', { class: 'machine' }, h('div', {}, h('label', { class: 'lab', for: 'hn' }, '이름'), name),
       ['date', 'kind', 'start', 'end', 'rest', 'wage'].map(function (k) { return h('div', {}, F[k]); })), info, btn);
@@ -424,7 +489,7 @@ function drawHours(main) {
       var sure = false, del = h('button', { class: 'btn small' }, '지우기');
       del.addEventListener('click', function () {
         if (!sure) { sure = true; del.textContent = '정말 지우기'; return; }
-        act(del, function () { return call('delHours', { id: x.id }).then(function () { return load(S.ym); }).then(function () { toast('지웠습니다.'); }); });
+        act(del, function () { return call('delHours', { id: x.id, back: S.ym }).then(after).then(function () { toast('지웠습니다.'); }); });
       });
       var d = Number(x.date.slice(8));
       return h('tr', {}, h('td', {}, h('b', {}, x.name), ' ' + Number(D.ym.slice(5)) + '/' + d + ' (' + dow(D.ym, d) + ') ' + x.kind,
@@ -507,16 +572,16 @@ function drawIn(main) {
   save.addEventListener('click', function () {
     var list = changed();
     act(save, function () {
-      var a = { date: S.date, cells: [] };
+      var a = { date: S.date, cells: [], back: S.ym };
       list.forEach(function (x) {
         if (x.kind === 'cell') a.cells.push({ name: x.name, line: x.line, old: x.old, val: parse(x.el.value) });
         else if (x.kind === 'bags') a.bags = { old: x.old, val: parse(x.el.value) };
         else a.item = { old: x.old, val: x.el.value.trim() };
       });
       E.forEach(function (x) { x.el.readOnly = true; });
-      return call('save', a).then(function () {
+      return call('save', a).then(function (r) {
         E = null;
-        return load(S.ym).then(function () { toast('저장했습니다. 구글시트에도 들어갔습니다.'); },
+        return after(r).then(function () { toast('저장했습니다. 구글시트에도 들어갔습니다.'); },
           function () { draw(); toast('저장은 됐지만 새로 불러오지 못했습니다. 화면을 새로 여세요.', true); });
       }, function (e) {
         if (E) E.forEach(function (x) { x.el.readOnly = false; });
@@ -565,9 +630,9 @@ function newMonthCard(ym) {
       var btn = ev.currentTarget;
       btn.textContent = '만드는 중…';
       act(btn, function () {
-        return call('newMonth', { ym: ym }).then(function (r) {
-          S.set = null;
-          return load(S.ym).then(function () { toast(monthName(ym) + ' 탭을 만들었습니다.' + (r.newFile ? ' 새 파일: ' + r.newFile : '')); });
+        return call('newMonth', { ym: ym, back: S.ym }).then(function (r) {
+          dropSet();
+          return after(r).then(function () { toast(monthName(ym) + ' 탭을 만들었습니다.' + (r.newFile ? ' 새 파일: ' + r.newFile : '')); });
         });
       }).then(function () { btn.textContent = monthName(ym) + ' 만들기'; });
     } }, monthName(ym) + ' 만들기'));
@@ -579,9 +644,9 @@ function addWorkerCard() {
       ev.preventDefault();
       if (!name.value.trim() || dirtyStop()) return;
       act(ev.target.querySelector('button'), function () {
-        return call('addWorker', { name: name.value }).then(function (r) {
-          S.pin = r.pin ? r : null; S.set = null;
-          return load(S.ym).then(function () { toast(r.name + ' 작업자를 이번 달 시트에 추가했습니다.'); });
+        return call('addWorker', { name: name.value, back: S.ym }).then(function (r) {
+          S.pin = r.pin ? r : null; dropSet();
+          return after(r).then(function () { toast(r.name + ' 작업자를 이번 달 시트에 추가했습니다.'); });
         });
       });
     } }, h('label', { for: 'nw' }, '이름'), name, h('button', { class: 'btn' }, '추가')),
@@ -592,11 +657,11 @@ function addWorkerCard() {
 function drawSet(main) {
   if (!S.set) {
     add(main, h('p', { class: 'empty' }, t('load')));
-    call('settings').then(function (r) { S.set = r; if (S.tab === 'set') draw(); }, function (e) { if (e.code !== 'LOGIN') say(e); });
+    getSet().then(function () { if (S.set && S.user && S.tab === 'set') draw(); }, function (e) { if (e.code !== 'LOGIN') say(e); });
     return;
   }
   var C = S.set;
-  function redo(p) { return p.then(function (r) { S.pin = r && r.pin ? r : null; S.set = null; draw(); if (S.pin) scrollTo(0, 0); }); }
+  function redo(p) { return p.then(function (r) { S.pin = r && r.pin ? r : null; dropSet(); draw(); if (S.pin) scrollTo(0, 0); }); }
   function go(fn, args) { return function (ev) { act(ev.currentTarget, function () { return redo(call(fn, args)); }); }; }
   function pinBtn(x) {
     var sure = !x.active;
@@ -612,8 +677,8 @@ function drawSet(main) {
     b.addEventListener('click', function () {
       if (!sure) { sure = true; b.textContent = x.name + ' 정말 삭제'; return; }
       act(b, function () {
-        return redo(call('remove', { name: x.name }).then(function (r) {
-          return load(S.ym).then(function () { toast(x.name + (r.kept ? ' 삭제했습니다. 이번 달에 적은 kg은 남아 있습니다.' : ' 삭제했습니다.')); });
+        return redo(call('remove', { name: x.name, back: S.ym }).then(function (r) {
+          return after(r).then(function () { toast(x.name + (r.kept ? ' 삭제했습니다. 이번 달에 적은 kg은 남아 있습니다.' : ' 삭제했습니다.')); });
         }));
       });
     });
