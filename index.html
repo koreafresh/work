@@ -372,7 +372,7 @@ function drawNow(main) {
   add(main, h('section', { class: 'card' }, h('h2', {}, '작업자별 ' + m + '월 합계'), h('div', { class: 'scroll' }, h('table', { class: 'num' },
     hd(['이름', dayNo ? '오늘' : null, '온밤', '쪽밤', '합계 kg', '일한 날', '하루 평균', admin && D.rate ? '깐 금액' : null, admin ? '시간제' : null, admin && D.rate ? '예상금액' : null]),
     h('tbody', {}, top.map(function (w) {
-      return tr([h('b', {}, w.name), dayNo ? kg(w.days[dayNo].total) : null, kg(w.whole), kg(w.small), h('b', {}, kg(w.total)), w.worked + '일', kg(w.worked ? w.total / w.worked : 0), admin && D.rate ? won(w.amt) : null, admin ? won(hourBy[w.name] || 0) : null, admin && D.rate ? h('b', {}, won(w.amt + (hourBy[w.name] || 0))) : null]);
+      return tr([[h('b', {}, w.name), w.gone && ' (삭제됨)'], dayNo ? kg(w.days[dayNo].total) : null, kg(w.whole), kg(w.small), h('b', {}, kg(w.total)), w.worked + '일', kg(w.worked ? w.total / w.worked : 0), admin && D.rate ? won(w.amt) : null, admin ? won(hourBy[w.name] || 0) : null, admin && D.rate ? h('b', {}, won(w.amt + (hourBy[w.name] || 0))) : null]);
     }), admin && gone.map(function (n) { return tr([h('b', {}, n), dayNo ? '–' : null, '–', '–', '–', '–', '–', D.rate ? '–' : null, won(hourBy[n]), D.rate ? h('b', {}, won(hourBy[n])) : null]); })),
     h('tfoot', {}, tr(['합계', dayNo ? kg(td.total) : null, kg(whole), kg(sum - whole), kg(sum), '', '', admin && D.rate ? won(money) : null, admin ? won(hourAmt) : null, admin && D.rate ? won(money + hourAmt) : null]))))));
   var did = D.days.filter(function (d) { return d.total > 0 || typeof d.bags === 'number'; }).reverse();
@@ -389,7 +389,7 @@ function drawHours(main) {
   function f(id, label, at) { return [h('label', { class: 'lab', for: id }, label), h('input', Object.assign({ class: 'field', id: id, autocomplete: 'off' }, at))]; }
   if (D.badHours) add(main, h('p', { class: 'msg' }, '근무 시트에 읽지 못한 줄이 ' + D.badHours + '개 있습니다. 금액에서 빠져 있으니 관리자가 시트를 확인해 주세요.'));
   if (D.workers.length) {
-    var name = h('select', { class: 'field', id: 'hn' }, h('option', { value: '' }, '이름을 고르세요'), D.workers.map(function (w) { return h('option', { value: w.name }, w.name); }));
+    var name = h('select', { class: 'field', id: 'hn' }, h('option', { value: '' }, '이름을 고르세요'), D.workers.filter(function (w) { return !w.gone; }).map(function (w) { return h('option', { value: w.name }, w.name); }));
     var F = { date: f('hd', '날짜', { type: 'date', min: D.ym + '-01', max: now ? D.today : last, value: now ? D.today : last }), kind: f('hk', '작업', { value: '포장', maxlength: 12 }),
       start: f('hs', '시작', { type: 'time' }), end: f('he', '끝', { type: 'time' }), rest: f('hr', '쉬는 시간 (분)', { inputmode: 'numeric', value: '0' }), wage: f('hw', '시급 (원)', { inputmode: 'numeric', value: D.hours.length ? D.hours[0].wage : '' }) };
     var info = h('p', { class: 'tip num', role: 'status', style: 'margin:12px 0' }), btn = h('button', { class: 'btn main' }, '근무 추가');
@@ -486,7 +486,9 @@ function drawIn(main) {
     h('div', {}, h('label', { class: 'lab', for: 'item' }, '품목'), item, h('datalist', { id: 'items' }, items.map(function (x) { return h('option', { value: x }); }))))));
 
   var sums = [];
-  add(main, h('div', { class: 'workers' }, D.workers.map(function (w) {
+  add(main, h('div', { class: 'workers' }, D.workers.filter(function (w) {
+    return !w.gone || w.days[d].lines.some(function (v) { return v !== ''; }); // 삭제한 사람은 적어둔 날에만 보인다
+  }).map(function (w) {
     var x = w.days[d], sum = h('span', { class: 'num' });
     sums.push({ name: w.name, el: sum });
     // 시트 줄이 7줄보다 적어도 칸은 7개. 넘는 칸을 저장하면 서버가 시트 줄을 늘린다
@@ -605,12 +607,25 @@ function drawSet(main) {
     });
     return b;
   }
+  function delBtn(x) {
+    var sure = false, b = h('button', { class: 'btn small' }, '삭제');
+    b.addEventListener('click', function () {
+      if (!sure) { sure = true; b.textContent = x.name + ' 정말 삭제'; return; }
+      act(b, function () {
+        return redo(call('remove', { name: x.name }).then(function (r) {
+          return load(S.ym).then(function () { toast(x.name + (r.kept ? ' 삭제했습니다. 이번 달에 적은 kg은 남아 있습니다.' : ' 삭제했습니다.')); });
+        }));
+      });
+    });
+    return b;
+  }
   function who(role) { return C.accounts.filter(function (x) { return x.role === role; }); }
   add(main, pinBox());
   add(main, h('section', { class: 'card' }, h('h2', {}, '작업자 비밀번호'), h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, who('worker').map(function (x) {
     return h('tr', {}, h('td', {}, h('b', {}, x.name)), h('td', {}, x.active ? '사용 중' : '비밀번호 없음'),
-      h('td', {}, h('div', { class: 'row', style: 'justify-content:flex-end' }, pinBtn(x), x.active && h('button', { class: 'btn small', onclick: go('disable', { name: x.name }) }, '막기'))));
-  }))))));
+      h('td', {}, h('div', { class: 'row', style: 'justify-content:flex-end' }, pinBtn(x), x.active && h('button', { class: 'btn small', onclick: go('disable', { name: x.name }) }, '막기'), delBtn(x))));
+  })))),
+    h('p', { class: 'note' }, '막기는 로그인만 막습니다. 삭제하면 로그인이 막히고 새 달부터 칸이 생기지 않습니다. 이번 달에 적은 kg과 금액은 지워지지 않습니다.')));
 
   var sn = h('input', { class: 'field', id: 'sn', maxlength: 12, style: 'width:180px' }), sc = h('input', { type: 'checkbox', id: 'sc' });
   add(main, h('section', { class: 'card' }, h('h2', {}, '담당직원'),
@@ -622,7 +637,7 @@ function drawSet(main) {
           box.disabled = true;
           call('setCanAdd', { name: x.name, on: box.checked }).then(function () { x.canAdd = box.checked; toast('바꿨습니다.'); }, function (e) { box.checked = x.canAdd; say(e); }).then(function () { box.disabled = false; });
         } }), ' 작업자 추가 권한')),
-        h('td', {}, h('div', { class: 'row', style: 'justify-content:flex-end' }, pinBtn(x), x.active && h('button', { class: 'btn small', onclick: go('disable', { name: x.name }) }, '막기'))));
+        h('td', {}, h('div', { class: 'row', style: 'justify-content:flex-end' }, pinBtn(x), x.active && h('button', { class: 'btn small', onclick: go('disable', { name: x.name }) }, '막기'), delBtn(x))));
     })))),
     h('form', { class: 'row', style: 'margin-top:12px', onsubmit: function (ev) {
       ev.preventDefault();
