@@ -294,6 +294,7 @@ function refresh() {
     if (mine !== S.seq || !S.user) return;
     var same = JSON.stringify(d) === JSON.stringify(S.data), at = document.activeElement, hn = document.getElementById('hn');
     var typing = at && /^(INPUT|SELECT)$/.test(at.tagName) && app.contains(at);
+    var rolled = d.today !== S.data.today; // 그사이 날이 바뀌었으면 입력도 오늘 칸으로
     keep(d);
     if (same || typing || changed().length || S.tab === 'set' || (hn && hn.value)) return;
     if (rolled) S.date = d.today;
