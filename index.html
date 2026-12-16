@@ -389,7 +389,7 @@ function drawWorker() {
   if (D.rate) add(main, h('p', { class: 'note' }, t('rate') + ': ' + t('whole') + ' ' + won(D.rate.whole) + ' · ' + t('small') + ' ' + won(D.rate.small)));
   if (D.hours.length) add(main, h('section', { class: 'card' }, h('h2', {}, t('hours')), h('div', { class: 'scroll' }, h('table', { class: 'num' }, h('tbody', {}, D.hours.map(function (x) {
     return h('tr', {}, h('td', {}, m + '/' + Number(x.date.slice(8)) + ' (' + dow(D.ym, Number(x.date.slice(8))) + ') ' + x.kind,
-      h('span', { class: 'lines' }, x.start + '~' + x.end + (x.rest ? ' · ' + t('rest', { m: x.rest }) : '') + ' · ' + hm(x.mins) + ' × ' + won(x.wage))), h('td', {}, h('b', {}, won(x.amt))));
+      h('span', { class: 'lines' }, x.start + '~' + x.end + ' · ' + t('rest', { m: x.rest || 0 }) + ' · ' + hm(x.mins) + ' × ' + won(x.wage))), h('td', {}, h('b', {}, won(x.amt))));
   }))))));
   var did = D.days.filter(function (d) { return d.total > 0 || d.memo.length; });
   if (!did.length) return add(main, h('div', { class: 'card empty' }, t('none')));
@@ -459,12 +459,12 @@ function drawHours(main) {
     var F = { date: f('hd', '날짜', { type: 'date', min: D.ym + '-01', max: now ? D.today : last, value: now ? D.today : last }), kind: f('hk', '작업', { value: '포장', maxlength: 12 }),
       start: f('hs', '시작', { type: 'time' }), end: f('he', '끝', { type: 'time' }), rest: f('hr', '쉬는 시간 (분)', { inputmode: 'numeric', value: '0' }), wage: f('hw', '시급 (원)', { inputmode: 'numeric', value: D.hours.length ? D.hours[0].wage : '' }) };
     var info = h('p', { class: 'tip num', role: 'status', style: 'margin:12px 0' }), btn = h('button', { class: 'btn main' }, '근무 추가');
-    var val = function (k) { return F[k][1].value.trim(); }, num = function (k) { return parse(val(k).replace(/,/g, '')); };
+    var val = function (k) { return F[k][1].value.trim(); }, num = function (k) { return k === 'rest' ? restMins(val(k)) : parse(val(k).replace(/,/g, '').replace(/\s*원$/, '')); };
     var calc = function () {
-      var ok = name.value && val('date') && val('kind') && val('start') && val('end') && num('wage') > 0 && (val('rest') === '' || num('rest') >= 0);
-      var n = val('start') && val('end') ? mins(val('end')) - mins(val('start')) - (num('rest') || 0) : null;
+      var ok = name.value && val('date') && val('kind') && val('start') && val('end') && num('wage') > 0;
+      var n = val('start') && val('end') ? mins(val('end')) - mins(val('start')) - num('rest') : null;
       btn.disabled = !ok || !(n > 0);
-      info.textContent = n === null ? '시간과 시급을 적으면 금액이 계산됩니다.' : n <= 0 ? '끝나는 시간과 쉬는 시간을 확인해 주세요.' : hm(n) + (num('wage') > 0 ? ' × ' + won(num('wage')) + ' = ' + won(Math.round(n * num('wage') / 60)) : '');
+      info.textContent = isNaN(num('rest')) ? '쉬는 시간은 0이나 30처럼 분으로 적어주세요.' : n === null ? '시간과 시급을 적으면 금액이 계산됩니다.' : n <= 0 ? '끝나는 시간과 쉬는 시간을 확인해 주세요.' : '쉬는 시간 ' + num('rest') + '분 빼고 ' + hm(n) + (num('wage') > 0 ? ' × ' + won(num('wage')) + ' = ' + won(Math.round(n * num('wage') / 60)) : '');
     };
     name.addEventListener('change', function () {
       var old = D.hours.filter(function (x) { return x.name === name.value; })[0];
@@ -475,7 +475,7 @@ function drawHours(main) {
       ev.preventDefault();
       if (btn.disabled) return;
       act(btn, function () {
-        return call('addHours', { date: val('date'), name: name.value, kind: val('kind'), start: val('start').slice(0, 5), end: val('end').slice(0, 5), rest: num('rest') || 0, wage: num('wage'), back: S.ym })
+        return call('addHours', { date: val('date'), name: name.value, kind: val('kind'), start: val('start').slice(0, 5), end: val('end').slice(0, 5), rest: num('rest'), wage: num('wage'), back: S.ym })
           .then(after).then(function () { toast('근무를 추가했습니다.'); });
       });
     }, oninput: calc }, h('div', { class: 'machine' }, h('div', {}, h('label', { class: 'lab', for: 'hn' }, '이름'), name),
@@ -494,7 +494,7 @@ function drawHours(main) {
       });
       var d = Number(x.date.slice(8));
       return h('tr', {}, h('td', {}, h('b', {}, x.name), ' ' + Number(D.ym.slice(5)) + '/' + d + ' (' + dow(D.ym, d) + ') ' + x.kind,
-        h('span', { class: 'lines' }, x.start + '~' + x.end + (x.rest ? ' · 쉬는 시간 ' + x.rest + '분' : '') + ' · ' + hm(x.mins) + ' × ' + won(x.wage))), h('td', {}, h('b', {}, won(x.amt))), h('td', {}, del));
+        h('span', { class: 'lines' }, x.start + '~' + x.end + ' · 쉬는 시간 ' + (x.rest || 0) + '분' + ' · ' + hm(x.mins) + ' × ' + won(x.wage))), h('td', {}, h('b', {}, won(x.amt))), h('td', {}, del));
     })), h('tfoot', {}, h('tr', {}, h('td', {}, '합계 ' + hm(all)), h('td', {}, won(sum)), h('td', {})))))));
 }
 
@@ -510,6 +510,11 @@ function parse(s) {
   s = s.trim().replace(',', '.');
   if (s === '') return '';
   return /^\d*\.?\d+$|^\d+\.$/.test(s) ? Number(s) : NaN;
+}
+/** 쉬는 시간을 분으로. 30, 30분, 1시간, 1시간 30분 모두 읽고 빈칸은 0 */
+function restMins(s) {
+  var m = /^(?:(\d+)시간)?(?:(\d+)분?)?$/.exec(s.replace(/\s/g, ''));
+  return m ? Number(m[1] || 0) * 60 + Number(m[2] || 0) : NaN;
 }
 function pinBox() {
   return S.pin && h('div', { class: 'pin', role: 'status' }, S.pin.name + ' 비밀번호: ', h('b', { class: 'num' }, S.pin.pin),
