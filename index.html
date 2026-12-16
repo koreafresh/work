@@ -97,7 +97,12 @@ input.err{border-color:var(--bad);outline:2px solid var(--bad)}
 .tip{min-height:28px;margin:0 0 8px;font-size:15px}
 .sync{position:fixed;right:12px;bottom:84px;background:#fff;color:var(--sub);border:1px solid var(--line);border-radius:99px;padding:4px 12px;font-size:13px;z-index:8;pointer-events:none}
 .busy{opacity:.5;pointer-events:none}
-@media(max-width:520px){header button,header select{padding:0 8px;font-size:14px}header .wrap{gap:8px 6px}nav button{flex:1;padding:0 6px}.tile b{font-size:23px}.tiles{grid-template-columns:1fr 1fr}}
+.pay td{vertical-align:top}.pay .sum{font-size:17px}
+details{border-top:1px solid var(--line)}
+details summary{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:48px;cursor:pointer;font-weight:700}
+details summary::before{content:'▸';color:var(--sub)}details[open] summary::before{content:'▾'}
+details summary span:first-child{margin-right:auto}
+@media(max-width:520px){.pay th,.pay td{padding:10px 4px;font-size:14px}.pay .sum{font-size:15px}header button,header select{padding:0 8px;font-size:14px}header .wrap{gap:8px 6px}nav button{flex:1;padding:0 6px}.tile b{font-size:23px}.tiles{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body>
@@ -106,7 +111,7 @@ input.err{border-color:var(--bad);outline:2px solid var(--bad)}
 (function () {
 'use strict';
 var app = document.getElementById('app');
-var S = { token: null, user: null, lang: 'ko', tab: 'now', ym: null, data: null, date: null, names: [], pin: null, set: null, setP: null, seq: 0 };
+var S = { token: null, user: null, lang: 'ko', tab: 'now', ym: null, data: null, date: null, names: [], pin: null, set: null, setP: null, seq: 0, open: {} };
 
 /* ── 저장소 (막힌 브라우저에서도 화면은 떠야 한다) ── */
 function mem(k, v) {
@@ -249,7 +254,7 @@ function login() {
         h('div', {}, h('label', { class: 'lab', for: 'lp' }, t('pin')), pin),
         msg, btn) : h('p', {}, t('noacc')))));
 }
-function logout() { S.token = S.user = S.data = S.pin = null; dropSet(); S.seq++; mem('token', null); mem('user', null); mem('snap', null); start(); }
+function logout() { S.token = S.user = S.data = S.pin = null; S.open = {}; dropSet(); S.seq++; mem('token', null); mem('user', null); mem('snap', null); start(); }
 function enter(home) {
   S.ym = null; S.date = null; S.data = null; S.pin = null;
   S.tab = S.user.role === 'staff' ? 'in' : 'now';
@@ -316,7 +321,7 @@ function getSet() {
 function head() {
   return h('header', {}, h('div', { class: 'wrap' },
     h('b', {}, S.user.name),
-    (S.tab === 'now' || S.tab === 'hrs') && h('select', { 'aria-label': t('date'), onchange: function () {
+    (S.tab === 'now' || S.tab === 'hrs' || S.tab === 'pay') && h('select', { 'aria-label': t('date'), onchange: function () {
       var want = this.value, sel = this;
       load(want).catch(function (e) { sel.value = S.ym; say(e); });
     } }, S.data.months.map(function (m) { return h('option', { value: m, selected: m === S.ym }, monthName(m)); })),
@@ -325,8 +330,8 @@ function head() {
 }
 function draw() {
   if (S.user.role === 'worker') return drawWorker();
-  var tabs = [['now', '현황'], ['in', '입력'], ['hrs', '근무']];
-  if (S.user.role === 'admin') tabs.push(['set', '설정']);
+  var tabs = [['now', '현황'], ['in', '입력']];
+  if (S.user.role === 'admin') tabs.push(['hrs', '근무'], ['pay', '급여'], ['set', '설정']);
   var main = h('main', { class: 'wrap' });
   app.replaceChildren(head(), h('nav', {}, h('div', { class: 'wrap', role: 'tablist' }, tabs.map(function (x) {
     return h('button', { role: 'tab', 'aria-selected': String(S.tab === x[0]), onclick: function () {
@@ -336,13 +341,14 @@ function draw() {
       if (x[0] === 'in') { 
         if (isToday(S.data) && S.ym === S.data.today.slice(0, 7)) { S.date = S.data.today; draw(); refresh(); }
         else { S.date = S.ym = null; load().catch(function (e) { S.ym = S.data && S.data.ym; S.date = S.data && S.data.today; say(e); }); } // 날짜가 바뀌었을 수 있으니 이번 달은 서버가 정한다
-      } else draw();
+      } else { draw(); if (x[0] === 'pay') refresh(); } // 줄 돈은 늘 최신 값으로
     } }, x[1]);
   }))), main);
   E = null;
   if (S.tab === 'now') drawNow(main);
   else if (S.tab === 'in') drawIn(main);
   else if (S.tab === 'hrs') drawHours(main);
+  else if (S.tab === 'pay') drawPay(main);
   else drawSet(main);
 }
 
@@ -449,7 +455,7 @@ function drawNow(main) {
     }))))));
 }
 
-/* ── 시간제 근무 ── */
+/* ── 시간제 근무 (관리자) ── */
 function drawHours(main) {
   var D = S.data, now = D.ym === D.today.slice(0, 7), last = D.ym + '-' + ('0' + (D.days.length || 28)).slice(-2);
   function f(id, label, at) { return [h('label', { class: 'lab', for: id }, label), h('input', Object.assign({ class: 'field', id: id, autocomplete: 'off' }, at))]; }
@@ -496,6 +502,54 @@ function drawHours(main) {
       return h('tr', {}, h('td', {}, h('b', {}, x.name), ' ' + Number(D.ym.slice(5)) + '/' + d + ' (' + dow(D.ym, d) + ') ' + x.kind,
         h('span', { class: 'lines' }, x.start + '~' + x.end + ' · 쉬는 시간 ' + (x.rest || 0) + '분' + ' · ' + hm(x.mins) + ' × ' + won(x.wage))), h('td', {}, h('b', {}, won(x.amt))), h('td', {}, del));
     })), h('tfoot', {}, h('tr', {}, h('td', {}, '합계 ' + hm(all)), h('td', {}, won(sum)), h('td', {})))))));
+}
+
+/* ── 급여 (관리자) ── */
+/** 그 달 사람별 깐 양·근무 시간·금액. 근무만 있고 시트에 이름이 없는 사람도 넣는다 */
+function payList(D) {
+  var by = {}, out = [];
+  function one(n) { if (!by['=' + n]) out.push(by['=' + n] = { name: n, whole: 0, small: 0, worked: 0, mins: 0, hourAmt: 0, hours: [], gone: false }); return by['=' + n]; }
+  D.workers.forEach(function (w) { var p = one(w.name); p.whole += w.whole; p.small += w.small; p.worked += w.worked; p.gone = w.gone; });
+  D.hours.forEach(function (x) { var p = one(x.name); p.mins += x.mins; p.hourAmt += x.amt; p.hours.push(x); });
+  out.forEach(function (p) {
+    p.whole = Math.round(p.whole * 100) / 100; p.small = Math.round(p.small * 100) / 100;
+    p.total = p.whole + p.small;
+    p.amt = D.rate ? Math.round(p.whole * D.rate.whole + p.small * D.rate.small) : p.total > 0 ? null : 0; // null = 단가가 없어 계산 못 함
+    p.pay = p.amt === null ? null : p.amt + p.hourAmt;
+  });
+  return out.filter(function (p) { return !p.gone || p.total > 0 || p.mins > 0; }).sort(function (a, b) { return (b.pay || 0) - (a.pay || 0); });
+}
+function drawPay(main) {
+  var D = S.data, m = Number(D.ym.slice(5)), now = D.ym === D.today.slice(0, 7), L = payList(D);
+  if (D.badHours) add(main, h('p', { class: 'msg' }, '근무 시트에 읽지 못한 줄이 ' + D.badHours + '개 있습니다. 아래 금액에서 빠져 있으니 시트를 확인해 주세요.'));
+  if (!L.some(function (p) { return p.total > 0 || p.mins > 0; })) return add(main, h('div', { class: 'card empty' }, monthName(D.ym) + '에 적은 작업이나 근무가 없습니다.'));
+  var s = { total: 0, amt: 0, mins: 0, hourAmt: 0 }, no = false;
+  L.forEach(function (p) { s.total += p.total; s.amt += p.amt || 0; s.mins += p.mins; s.hourAmt += p.hourAmt; if (p.amt === null) no = true; });
+  function money(n) { return n === null ? '단가 미정' : won(n); }
+  function cell(n, sub) { return h('td', {}, money(n), h('span', { class: 'lines' }, sub)); }
+  add(main, h('section', { class: 'hero' }, h('div', {}, monthName(D.ym) + ' 지급할 임금'),
+    h('div', { class: 'big num' }, no ? '단가 미정' : won(s.amt + s.hourAmt)),
+    h('p', { class: 'num' }, no ? '이 달 kg당 단가가 없어 깐 밤 금액을 계산하지 못했습니다. 설정에서 단가를 넣어주세요.' : '깐 밤 ' + won(s.amt) + ' + 시간제 ' + won(s.hourAmt) + (now ? ' · 오늘까지 적은 것 기준' : ''))));
+  add(main, h('section', { class: 'card' }, h('h2', {}, '직원별 ' + m + '월 임금'), h('div', { class: 'scroll' }, h('table', { class: 'num pay' },
+    h('thead', {}, h('tr', {}, ['이름', '깐 밤', '시간제 근무', '지급액'].map(function (x) { return h('th', {}, x); }))),
+    h('tbody', {}, L.map(function (p) {
+      return h('tr', {}, h('td', {}, h('b', {}, p.name), p.gone && h('span', { class: 'lines' }, '삭제됨')),
+        cell(p.amt, kg(p.total) + 'kg'), cell(p.hourAmt, hm(p.mins)), h('td', {}, h('b', { class: 'sum' }, money(p.pay))));
+    })),
+    h('tfoot', {}, h('tr', {}, h('td', {}, '합계'), cell(no ? null : s.amt, kg(s.total) + 'kg'), cell(s.hourAmt, hm(s.mins)), h('td', {}, h('b', { class: 'sum' }, no ? '단가 미정' : won(s.amt + s.hourAmt)))))))));
+  add(main, h('section', { class: 'card' }, h('h2', {}, '계산 내역'), L.filter(function (p) { return p.total > 0 || p.mins > 0; }).map(function (p) {
+    function line(a, b) { return h('tr', {}, h('td', { style: 'white-space:normal' }, a), h('td', {}, b)); }
+    var box = h('details', {}, h('summary', {}, h('span', {}, p.name), h('span', { class: 'num' }, money(p.pay))), h('table', { class: 'num' }, h('tbody', {},
+      [['온밤', p.whole, 'whole'], ['쪽밤', p.small, 'small']].map(function (x) { return x[1] > 0 && line(x[0] + ' ' + kg(x[1]) + 'kg' + (D.rate ? ' × ' + won(D.rate[x[2]]) : ''), D.rate ? won(Math.round(x[1] * D.rate[x[2]])) : '단가 미정'); }),
+      p.hours.slice().reverse().map(function (x) {
+        var d = Number(x.date.slice(8));
+        return line([m + '/' + d + ' (' + dow(D.ym, d) + ') ' + x.kind, h('span', { class: 'lines' }, x.start + '~' + x.end + ' · 쉬는 시간 ' + (x.rest || 0) + '분 · ' + hm(x.mins) + ' × ' + won(x.wage))], won(x.amt));
+      }))));
+    box.open = !!S.open[p.name];
+    box.addEventListener('toggle', function () { S.open[p.name] = box.open; });
+    return box;
+  })));
+  add(main, h('p', { class: 'note' }, '적은 kg과 근무 시간으로 계산한 금액입니다. 세금·보험·주휴수당·미리 준 돈은 들어 있지 않습니다.'));
 }
 
 /* ── 입력 ── */
@@ -700,7 +754,7 @@ function drawSet(main) {
 
   var sn = h('input', { class: 'field', id: 'sn', maxlength: 12, style: 'width:180px' }), sc = h('input', { type: 'checkbox', id: 'sc' });
   add(main, h('section', { class: 'card' }, h('h2', {}, '담당직원'),
-    h('p', { class: 'note', style: 'margin-top:0' }, '담당직원은 kg, 기계 포수, 시간제 근무를 적습니다. 깐 양에 대한 금액은 관리자만 봅니다.'),
+    h('p', { class: 'note', style: 'margin-top:0' }, '담당직원은 kg과 기계 포수를 적습니다. 시간제 근무, 시급, 금액은 관리자만 봅니다.'),
     h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, who('staff').map(function (x) {
       return h('tr', {}, h('td', {}, h('b', {}, x.name), x.active ? '' : ' (막힘)'),
         h('td', {}, h('label', {}, h('input', { type: 'checkbox', checked: x.canAdd, onchange: function () {
